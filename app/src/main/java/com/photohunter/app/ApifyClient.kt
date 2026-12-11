@@ -45,7 +45,7 @@ suspend fun searchApifyPhotos(query: String, source: String, token: String, medi
     }
     val client = OkHttpClient.Builder().callTimeout(Duration.ofSeconds(180)).connectTimeout(Duration.ofSeconds(20)).readTimeout(Duration.ofSeconds(180)).build()
     val body = pair.second.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
-    val request = Request.Builder().url("https://api.apify.com/v2/acts/" + pair.first + "/run-sync-get-dataset-items?timeout=150&limit=50&format=json&clean=true&maxItems=30&maxTotalChargeUsd=0.50")
+    val request = Request.Builder().url("https://api.apify.com/v2/acts/" + pair.first + "/run-sync-get-dataset-items?timeout=150&limit=50&format=json&clean=true&maxItems=30")
         .header("Authorization", "Bearer " + token).post(body).build()
     client.newCall(request).execute().use { response ->
         val responseText = response.body?.string().orEmpty()
@@ -67,43 +67,83 @@ private fun extractImages(row: JSONObject, source: String, mediaMode: String, ou
     val title = row.optString("text").ifBlank { row.optString("caption") }.ifBlank { row.optString("title") }.ifBlank { row.optString("name") }.ifBlank { source }
     val postUrl = row.optString("postUrl").ifBlank { row.optString("permalink") }.ifBlank { row.optString("post_url") }.ifBlank { row.optString("url") }.ifBlank { row.optString("profileUrl") }
     if (source == "VK") {
-        fun addUrl(url: String, mime: String) {
-            if (url.startsWith("https://")) output.add(Photo(title.take(160), url, url, postUrl, mime, source, false))
+        fun addUrl(url: String, mime: String = "image/jpeg") {
+            val clean = url.trim()
+            if (clean.startsWith("https://") && !clean.contains(" ")) {
+                output.add(Photo(title.take(160), clean, clean, postUrl, mime, source, false))
+            }
         }
+        fun addPhotoObject(photo: JSONObject) {
+            // The actor may return a direct URL or VK's original sizes[] structure.
+            val direct = photo.optString("url")
+                .ifBlank { photo.optString("src") }
+                .ifBlank { photo.optString("photoUrl") }
+            if (direct.isNotBlank()) {
+                addUrl(direct)
+                return
+            }
+            val sizes = photo.optJSONArray("sizes") ?: photo.optJSONArray("photoSizes")
+            if (sizes != null) {
+                var bestUrl = ""
+                var bestArea = -1L
+                for (j in 0 until sizes.length()) {
+                    val size = sizes.optJSONObject(j) ?: continue
+                    val candidate = size.optString("url").ifBlank { size.optString("src") }
+                    val area = size.optLong("width") * size.optLong("height")
+                    if (candidate.isNotBlank() && area >= bestArea) {
+                        bestArea = area
+                        bestUrl = candidate
+                    }
+                }
+                addUrl(bestUrl)
+            }
+        }
+
         val photoUrls = row.optJSONArray("photoUrls") ?: row.optJSONArray("images")
         if (mediaMode == "Фото" && photoUrls != null) {
-            for (i in 0 until photoUrls.length()) addUrl(photoUrls.optString(i), "image/*")
-        }
-        val videoUrls = row.optJSONArray("videoUrls")
-        if (mediaMode == "Видео" && videoUrls != null) {
-            for (i in 0 until videoUrls.length()) addUrl(videoUrls.optString(i), "video/*")
-        }
-        val attachments = row.optJSONArray("attachments")
-        if (attachments != null) {
-            for (i in 0 until attachments.length()) {
-                val item = attachments.opt(i)
-                if (item is String) {
-                    if (mediaMode == "Фото") addUrl(item, "image/*")
-                    else if (item.contains(".mp4", true) || item.contains("video", true)) addUrl(item, "video/*")
-                    continue
-                }
-                val attachment = item as? JSONObject ?: continue
-                val type = attachment.optString("type").lowercase()
-                val url = attachment.optString("url").ifBlank { attachment.optString("src") }
-                if (mediaMode == "Фото" && type in setOf("photo", "image")) {
-                    val photo = attachment.optJSONObject("photo") ?: attachment
-                    addUrl(photo.optString("url").ifBlank { photo.optString("src") }.ifBlank { url }, "image/*")
-                } else if (mediaMode == "Видео" && type in setOf("video", "clip")) {
-                    val video = attachment.optJSONObject("video") ?: attachment
-                    val videoUrl = video.optString("url").ifBlank { url }
-                    val preview = video.optJSONObject("preview")?.let { findFirstUrl(it) }.orEmpty()
-                    if (videoUrl.startsWith("https://")) output.add(Photo(video.optString("title").ifBlank { title }.take(160), preview.ifBlank { videoUrl }, videoUrl, postUrl.ifBlank { videoUrl }, "video/*", source, false))
+            for (i in 0 until photoUrls.length()) {
+                when (val value = photoUrls.opt(i)) {
+                    is String -> addUrl(value)
+                    is JSONObject -> addPhotoObject(value)
                 }
             }
         }
-        if (mediaMode == "Фото" && output.isEmpty()) {
-            val imageUrl = row.optString("imageUrl")
-            addUrl(imageUrl, "image/*")
+
+        val attachments = row.optJSONArray("attachments")
+        if (attachments != null) {
+            for (i in 0 until attachments.length()) {
+                val attachment = attachments.optJSONObject(i) ?: continue
+                val type = attachment.optString("type").lowercase()
+                if (mediaMode == "Фото" && type in setOf("photo", "image")) {
+                    val photo = attachment.optJSONObject("photo") ?: attachment
+                    addPhotoObject(photo)
+                } else if (mediaMode == "Видео" && type in setOf("video", "clip")) {
+                    val video = attachment.optJSONObject("video") ?: attachment
+                    val videoUrl = video.optString("url")
+                        .ifBlank { video.optString("player") }
+                        .ifBlank { video.optString("link") }
+                    val preview = video.optJSONObject("preview")?.let { findFirstUrl(it) }
+                        .orEmpty()
+                        .ifBlank { video.optString("previewUrl") }
+                    if (videoUrl.startsWith("https://")) {
+                        output.add(Photo(
+                            video.optString("title").ifBlank { title }.take(160),
+                            preview.ifBlank { videoUrl },
+                            videoUrl,
+                            postUrl.ifBlank { videoUrl },
+                            "video/*",
+                            source,
+                            false
+                        ))
+                    }
+                }
+            }
+        }
+
+        // Some actor versions put media under copyHistory or repost.original.
+        if (mediaMode == "Фото" && output.none { it.source == source && it.pageUrl == postUrl }) {
+            val imageUrl = row.optString("imageUrl").ifBlank { row.optString("photo") }
+            addUrl(imageUrl)
         }
         return
     }
