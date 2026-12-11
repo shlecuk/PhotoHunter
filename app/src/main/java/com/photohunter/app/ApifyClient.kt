@@ -69,12 +69,14 @@ private fun extractImages(row: JSONObject, source: String, mediaMode: String, ou
         .ifBlank { row.optString("name") }.ifBlank { source }
     val postUrl = row.optString("postUrl").ifBlank { row.optString("permalink") }
         .ifBlank { row.optString("post_url") }.ifBlank { row.optString("url") }
-        .ifBlank { row.optString("profileUrl") }
+        .ifBlank { row.optString("profileUrl") }.ifBlank { row.optString("profile_url") }
 
     val found = linkedMapOf<String, String>()
+    // Actor datasets use different names for public image fields (including camelCase).
     val imageKeys = setOf("image", "images", "photo", "photos", "picture", "pictures",
         "photourls", "imageurls", "displayurl", "display_url", "thumbnail", "thumbnails",
-        "preview", "previewurl", "cover", "media", "attachments", "sizes")
+        "preview", "previewurl", "cover", "coverphoto", "media", "attachments", "sizes",
+        "avatar", "profilepic", "profilepicture", "profileimage", "banner", "discoveryimage")
     val videoKeys = setOf("video", "videos", "videourls", "video_url", "videourl")
     fun validUrl(value: String): Boolean {
         val u = value.trim().lowercase()
@@ -88,7 +90,8 @@ private fun extractImages(row: JSONObject, source: String, mediaMode: String, ou
         if (validUrl(u) && !low.substringBefore('?').endsWith(".mp4") &&
             !low.substringBefore('?').endsWith(".mov") &&
             !low.substringBefore('?').endsWith(".webm") &&
-            !low.substringBefore('?').endsWith(".m3u8")) found[u] = "image/*"
+            !low.substringBefore('?').endsWith(".m3u8") &&
+            !low.substringBefore('?').endsWith(".m3u")) found[u] = "image/*"
     }
     fun addVideo(value: String) {
         val u = value.trim()
