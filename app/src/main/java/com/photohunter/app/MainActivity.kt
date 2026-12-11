@@ -65,6 +65,7 @@ fun PhotoHunterApp(context: Context) {
     var photos by remember { mutableStateOf<List<Photo>>(emptyList()) }
     var selected by remember { mutableStateOf<Photo?>(null) }
     var loading by remember { mutableStateOf(false) }
+    var searchVersion by remember { mutableIntStateOf(0) }
     var error by remember { mutableStateOf<String?>(null) }
     var selectedSource by remember { mutableStateOf("Wikimedia Commons") }
     var selectedMedia by remember { mutableStateOf("Фото") }
@@ -124,12 +125,12 @@ fun PhotoHunterApp(context: Context) {
                     placeholder = { Text("Что ищем? Например, BMW M5 E60") },
                     trailingIcon = {
                         IconButton(enabled = query.isNotBlank() && !loading, onClick = {
-                            loading = true; error = null; photos = emptyList(); selected = null
+                            loading = true; error = null; photos = emptyList(); selected = null; searchVersion++
                         }) { Icon(Icons.Default.Search, contentDescription = "Search") }
                     }
                 )
-                LaunchedEffect(loading, query, selectedSource, selectedMedia) {
-                    if (loading && query.isNotBlank()) {
+                LaunchedEffect(searchVersion) {
+                    if (searchVersion > 0 && query.isNotBlank()) {
                         try {
                             if (selectedSource == "Wikimedia Commons") {
                                 photos = searchCommons(query, selectedMedia)
@@ -144,13 +145,14 @@ fun PhotoHunterApp(context: Context) {
                                 photos = searchApifyPhotos(query, selectedSource, apifyToken, selectedMedia)
                             }
                             if (photos.isEmpty() && error == null) error = "Фотографии не найдены или источник не вернул доступные изображения."
-                        } catch (e: Exception) { error = "Ошибка поиска: ${e.message ?: "проверь подключение"}" }
+                        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                        catch (e: Exception) { error = "Ошибка поиска: ${e.message ?: "проверь подключение"}" }
                         finally { loading = false }
                     }
                 }
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(selected = selectedMedia == "Фото", onClick = { selectedMedia = "Фото"; photos = emptyList(); error = null; loading = query.isNotBlank() }, label = { Text("Фото") })
+                    FilterChip(selected = selectedMedia == "Фото", onClick = { selectedMedia = "Фото"; photos = emptyList(); error = null; loading = query.isNotBlank(); if (query.isNotBlank()) searchVersion++ }, label = { Text("Фото") })
                     FilterChip(selected = selectedMedia == "Видео", onClick = { selectedMedia = "Видео"; photos = emptyList(); error = null; loading = query.isNotBlank() }, label = { Text("Видео") })
                 }
                 Spacer(Modifier.height(4.dp))
