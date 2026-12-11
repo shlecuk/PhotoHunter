@@ -128,7 +128,7 @@ fun PhotoHunterApp(context: Context) {
                         }) { Icon(Icons.Default.Search, contentDescription = "Search") }
                     }
                 )
-                LaunchedEffect(loading, query, selectedSource) {
+                LaunchedEffect(loading, query, selectedSource, selectedMedia) {
                     if (loading && query.isNotBlank()) {
                         try {
                             if (selectedSource == "Wikimedia Commons") {
@@ -150,8 +150,8 @@ fun PhotoHunterApp(context: Context) {
                 }
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(selected = selectedMedia == "Фото", onClick = { selectedMedia = "Фото"; photos = emptyList(); error = null }, label = { Text("Фото") })
-                    FilterChip(selected = selectedMedia == "Видео", onClick = { selectedMedia = "Видео"; photos = emptyList(); error = null }, label = { Text("Видео") })
+                    FilterChip(selected = selectedMedia == "Фото", onClick = { selectedMedia = "Фото"; photos = emptyList(); error = null; loading = query.isNotBlank() }, label = { Text("Фото") })
+                    FilterChip(selected = selectedMedia == "Видео", onClick = { selectedMedia = "Видео"; photos = emptyList(); error = null; loading = query.isNotBlank() }, label = { Text("Видео") })
                 }
                 Spacer(Modifier.height(4.dp))
                 Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -160,7 +160,7 @@ fun PhotoHunterApp(context: Context) {
                             if (source == "Google Фото") {
                                 selectedSource = source
                                 photoPicker.launch(PickVisualMediaRequest(if (selectedMedia == "Фото") ActivityResultContracts.PickVisualMedia.ImageOnly else ActivityResultContracts.PickVisualMedia.VideoOnly))
-                            } else { selectedSource = source; photos = emptyList(); error = if (source == "Wikimedia Commons") null else sourceNotes[source] }
+                            } else { selectedSource = source; photos = emptyList(); error = null; loading = query.isNotBlank() }
                         }, label = { Text(source) })
                     }
                 }
