@@ -6,6 +6,9 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Environment
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -14,6 +17,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Download
@@ -39,7 +43,7 @@ import okhttp3.Request
 import org.json.JSONObject
 import java.net.URLEncoder
 
-data class Photo(val title: String, val thumbnail: String, val original: String, val pageUrl: String, val mime: String)
+data class Photo(val title: String, val thumbnail: String, val original: String, val pageUrl: String, val mime: String, val source: String = "Wikimedia Commons", val isLocal: Boolean = false)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -59,6 +63,24 @@ fun PhotoHunterApp(context: Context) {
     var selected by remember { mutableStateOf<Photo?>(null) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var selectedSource by remember { mutableStateOf("Wikimedia Commons") }
+    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) {
+            val item = Photo("Фото из Google Фото", uri.toString(), uri.toString(), "", "image/*", "Google Фото", true)
+            photos = listOf(item); selected = null; error = null
+        }
+    }
+    val sources = listOf("Wikimedia Commons", "X", "VK", "Instagram", "Facebook", "Google Фото", "OnlyFans", "Fansly", "Fanvue", "ManyVids")
+    val sourceNotes = mapOf(
+        "X" to "Нужен X API Bearer Token на сервере.",
+        "VK" to "Нужен разрешённый токен VK API.",
+        "Instagram" to "Официальный API поддерживает профессиональные аккаунты, но не глобальный поиск.",
+        "Facebook" to "Нужны Meta App, разрешения и доступ к конкретным страницам.",
+        "OnlyFans" to "Нет общедоступного официального API для глобального поиска; сторонние API не подключены.",
+        "Fansly" to "Официальный публичный API для глобального поиска не подтверждён.",
+        "Fanvue" to "Нужно подтвердить официальный API и разрешения платформы.",
+        "ManyVids" to "Нужно подтвердить официальный API и разрешения платформы."
+    )
     val imageLoader = remember {
         ImageLoader.Builder(context)
             .okHttpClient {
@@ -95,22 +117,30 @@ fun PhotoHunterApp(context: Context) {
                         }) { Icon(Icons.Default.Search, contentDescription = "Search") }
                     }
                 )
-                LaunchedEffect(loading, query) {
+                LaunchedEffect(loading, query, selectedSource) {
                     if (loading && query.isNotBlank()) {
                         try {
-                            photos = searchCommons(query)
-                            if (photos.isEmpty()) error = "Фотографии не найдены. Попробуй другой запрос."
-                        } catch (e: Exception) {
-                            error = "Ошибка поиска: ${e.message ?: "проверь подключение"}"
-                        } finally { loading = false }
+                            if (selectedSource == "Wikimedia Commons") {
+                                photos = searchCommons(query)
+                                if (photos.isEmpty()) error = "Фотографии не найдены. Попробуй другой запрос."
+                            } else { photos = emptyList(); error = sourceNotes[selectedSource] ?: "Этот источник пока не подключён." }
+                        } catch (e: Exception) { error = "Ошибка поиска: ${e.message ?: "проверь подключение"}" }
+                        finally { loading = false }
                     }
                 }
                 Spacer(Modifier.height(10.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    AssistChip(onClick = {}, label = { Text("Wikimedia Commons") })
-                    Spacer(Modifier.width(8.dp))
-                    Text("Только JPG · PNG · WebP", style = MaterialTheme.typography.labelSmall)
+                Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    sources.forEach { source ->
+                        FilterChip(selected = selectedSource == source, onClick = {
+                            if (source == "Google Фото") {
+                                selectedSource = source
+                                photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                            } else { selectedSource = source; photos = emptyList(); error = if (source == "Wikimedia Commons") null else sourceNotes[source] }
+                        }, label = { Text(source) })
+                    }
                 }
+                Spacer(Modifier.height(6.dp))
+                Text(if (selectedSource == "Wikimedia Commons") "Поиск публичных фотографий · JPG · PNG · WebP" else if (selectedSource == "Google Фото") "Импорт выбранных тобой фотографий" else "Источник: $selectedSource", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(8.dp))
                 when {
                     loading -> Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
@@ -170,14 +200,16 @@ fun PhotoDetail(photo: Photo, imageLoader: ImageLoader, onBack: () -> Unit, onDo
         }
         AsyncImage(model = ImageRequest.Builder(androidx.compose.ui.platform.LocalContext.current).data(photo.original).crossfade(true).build(), imageLoader = imageLoader, contentDescription = photo.title, modifier = Modifier.fillMaxWidth().weight(1f), contentScale = ContentScale.Fit)
         Text(photo.title.removePrefix("File:"), maxLines = 2, style = MaterialTheme.typography.bodyMedium)
-        Text("Источник: Wikimedia Commons · ${photo.mime}", style = MaterialTheme.typography.labelSmall)
+        Text("Источник: ${photo.source} · ${photo.mime}", style = MaterialTheme.typography.labelSmall)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = onDownload, modifier = Modifier.weight(1f)) {
-                Icon(Icons.Default.Download, contentDescription = null); Spacer(Modifier.width(6.dp)); Text("Скачать")
-            }
-            OutlinedButton(onClick = { PhotoActions.openUrl(photo.pageUrl) }, modifier = Modifier.weight(1f)) {
-                Icon(Icons.Default.OpenInNew, contentDescription = null); Spacer(Modifier.width(6.dp)); Text("Источник")
-            }
+            if (!photo.isLocal) {
+                Button(onClick = onDownload, modifier = Modifier.weight(1f)) {
+                    Icon(Icons.Default.Download, contentDescription = null); Spacer(Modifier.width(6.dp)); Text("Скачать")
+                }
+                OutlinedButton(onClick = { PhotoActions.openUrl(photo.pageUrl) }, modifier = Modifier.weight(1f)) {
+                    Icon(Icons.Default.OpenInNew, contentDescription = null); Spacer(Modifier.width(6.dp)); Text("Источник")
+                }
+            } else { Text("Фото уже доступно в выбранной библиотеке Google Фото", style = MaterialTheme.typography.labelSmall) }
         }
         Spacer(Modifier.height(10.dp))
     }
