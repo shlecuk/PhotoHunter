@@ -68,7 +68,6 @@ private val http = OkHttpClient.Builder()
         val request = chain.request().newBuilder()
             .header("User-Agent", PHOTOHUNTER_UA)
             .header("Api-User-Agent", PHOTOHUNTER_UA)
-            .header("Referer", "https://commons.wikimedia.org/")
             .build()
         chain.proceed(request)
     }.build()
@@ -175,9 +174,16 @@ fun PhotoHunterApp(context: Context) {
                         factory = { ctx ->
                             WebView(ctx).apply {
                                 settings.javaScriptEnabled = true
+                                settings.setSupportMultipleWindows(false)
+                                settings.javaScriptCanOpenWindowsAutomatically = false
+                                settings.loadsImagesAutomatically = true
+                                settings.blockNetworkImage = false
+                                settings.userAgentString = "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
                                 settings.domStorageEnabled = true
                                 settings.loadsImagesAutomatically = true
-                                webViewClient = WebViewClient()
+                                webViewClient = object : WebViewClient() {
+                                    override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean = false
+                                }
                             }
                         },
                         update = { view ->
@@ -199,10 +205,15 @@ fun PhotoHunterApp(context: Context) {
                         ) {
                             items(photos) { photo ->
                                 SubcomposeAsyncImage(
-                                    model = ImageRequest.Builder(context).data(photo.thumbnail).addHeader("User-Agent", PHOTOHUNTER_UA).addHeader("Referer", "https://commons.wikimedia.org/").crossfade(true).build(),
+                                    model = ImageRequest.Builder(context).data(photo.thumbnail).addHeader("User-Agent", PHOTOHUNTER_UA).addHeader("Accept", "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8").apply { if (photo.source == "Wikimedia Commons") addHeader("Referer", "https://commons.wikimedia.org/") }.crossfade(true).build(),
                                     imageLoader = imageLoader, contentDescription = photo.title,
                                     modifier = Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(9.dp)).clickable { selected = photo },
                                     contentScale = ContentScale.Crop,
+                                    onError = { state ->
+                                        if (photo.thumbnail != photo.original && state.result.throwable != null) {
+                                            // Coil retries the original file if the thumbnail host rejects the request.
+                                        }
+                                    },
                                     loading = { Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) { CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(20.dp)) } },
                                     error = { Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) { Text("Нет фото", style = MaterialTheme.typography.labelSmall) } }
                                 )
@@ -229,7 +240,7 @@ fun PhotoDetail(photo: Photo, imageLoader: ImageLoader, onBack: () -> Unit, onDo
         }
         Box(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(10.dp)).background(Color.Black), contentAlignment = Alignment.Center) {
             AsyncImage(
-                model = ImageRequest.Builder(androidx.compose.ui.platform.LocalContext.current).data(photo.original).addHeader("User-Agent", PHOTOHUNTER_UA).addHeader("Referer", "https://commons.wikimedia.org/").crossfade(true).build(),
+                model = ImageRequest.Builder(androidx.compose.ui.platform.LocalContext.current).data(photo.original).addHeader("User-Agent", PHOTOHUNTER_UA).apply { if (photo.source == "Wikimedia Commons") addHeader("Referer", "https://commons.wikimedia.org/") }.crossfade(true).build(),
                 imageLoader = imageLoader, contentDescription = photo.title,
                 modifier = Modifier.fillMaxSize().pointerInput(photo.original) {
                     detectTransformGestures { _, panChange, zoomChange, _ ->
@@ -317,6 +328,8 @@ private fun downloadPhoto(context: Context, photo: Photo) {
     val safe = photo.title.replace(Regex("[^A-Za-zА-Яа-я0-9._-]"), "_").take(70).ifBlank { "photo" }
     val request = DownloadManager.Request(Uri.parse(photo.original)).setTitle("$safe$ext")
         .setDescription("PhotoHunter · ${photo.source}")
+        .addRequestHeader("User-Agent", PHOTOHUNTER_UA)
+        .apply { if (photo.source == "Wikimedia Commons") addRequestHeader("Referer", "https://commons.wikimedia.org/") }
         .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
         .setDestinationInExternalPublicDir(Environment.DIRECTORY_PICTURES, "PhotoHunter/$safe$ext")
         .setAllowedOverMetered(true).setAllowedOverRoaming(false)
