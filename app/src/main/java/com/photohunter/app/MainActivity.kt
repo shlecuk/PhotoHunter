@@ -139,7 +139,7 @@ fun PhotoHunterApp(context: Context) {
                                 photos = emptyList()
                                 error = "Этот каталог возвращает видео и обложки видео, поэтому он исключён из поиска фотографий."
                             } else {
-                                if (apifyToken.isBlank()) error("Добавь Apify API token в настройках (⚙).")
+                                if (apifyToken.isBlank()) throw IllegalStateException("Добавь Apify API token в настройках (⚙).")
                                 photos = searchApifyPhotos(query, selectedSource, apifyToken)
                             }
                             if (photos.isEmpty() && error == null) error = "Фотографии не найдены или источник не вернул доступные изображения."
