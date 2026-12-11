@@ -257,7 +257,16 @@ private suspend fun searchAll(query: String): List<Photo> = withContext(Dispatch
     val commons = runCatching { searchCommonsBlocking(query) }.getOrDefault(emptyList())
     (openverse + commons).distinctBy { it.original }.take(60)
 }
-private suspend fun searchOpenverse(query: String) = withContext(Dispatchers.IO) { searchOpenverseBlocking(query) }
+private suspend fun searchOpenverse(query: String): List<Photo> = withContext(Dispatchers.IO) {
+    try {
+        searchOpenverseBlocking(query)
+    } catch (e: Exception) {
+        // Openverse may reject anonymous requests; keep search usable via Commons.
+        if (e.message?.contains("401") == true || e.message?.contains("Unauthorized", true) == true) {
+            searchCommonsBlocking(query)
+        } else throw e
+    }
+}
 private fun searchOpenverseBlocking(query: String): List<Photo> {
     val url = "https://api.openverse.org/v1/images/?q=${URLEncoder.encode(query, "UTF-8")}&page_size=30"
     val array = getJson(url).optJSONArray("results") ?: return emptyList()
