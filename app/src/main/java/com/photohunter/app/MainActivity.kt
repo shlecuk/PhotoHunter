@@ -26,7 +26,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.Color
+import coil.ImageLoader
+import coil.request.ImageRequest
 import coil.compose.AsyncImage
+import coil.compose.SubcomposeAsyncImage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -54,6 +58,20 @@ fun PhotoHunterApp(context: Context) {
     var selected by remember { mutableStateOf<Photo?>(null) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    val imageLoader = remember {
+        ImageLoader.Builder(context)
+            .okHttpClient {
+                OkHttpClient.Builder().addInterceptor { chain ->
+                    val request = chain.request().newBuilder()
+                        .header("User-Agent", "PhotoHunter/0.2 (Android photo search)")
+                        .header("Referer", "https://commons.wikimedia.org/")
+                        .build()
+                    chain.proceed(request)
+                }.build()
+            }
+            .crossfade(true)
+            .build()
+    }
 
     MaterialTheme(colorScheme = darkColorScheme()) {
         Scaffold(topBar = {
@@ -95,7 +113,7 @@ fun PhotoHunterApp(context: Context) {
                 Spacer(Modifier.height(8.dp))
                 when {
                     loading -> Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-                    selected != null -> PhotoDetail(selected!!, { selected = null }, { downloadPhoto(context, selected!!) })
+                    selected != null -> PhotoDetail(selected!!, imageLoader, { selected = null }, { downloadPhoto(context, selected!!) })
                     photos.isNotEmpty() -> {
                         Text("${photos.size} фотографий", style = MaterialTheme.typography.labelMedium)
                         Spacer(Modifier.height(8.dp))
@@ -106,10 +124,24 @@ fun PhotoHunterApp(context: Context) {
                             verticalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             items(photos) { photo ->
-                                AsyncImage(
-                                    model = photo.thumbnail, contentDescription = photo.title,
-                                    modifier = Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(8.dp)).clickable { selected = photo },
-                                    contentScale = ContentScale.Crop
+                                SubcomposeAsyncImage(
+                                    model = ImageRequest.Builder(context).data(photo.thumbnail).crossfade(true).build(),
+                                    imageLoader = imageLoader,
+                                    contentDescription = photo.title,
+                                    modifier = Modifier.fillMaxWidth().aspectRatio(1f)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { selected = photo },
+                                    contentScale = ContentScale.Crop,
+                                    loading = {
+                                        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
+                                            CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
+                                        }
+                                    },
+                                    error = {
+                                        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
+                                            Text("Нет\nфото", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                    }
                                 )
                             }
                         }
@@ -130,12 +162,12 @@ fun PhotoHunterApp(context: Context) {
 }
 
 @Composable
-fun PhotoDetail(photo: Photo, onBack: () -> Unit, onDownload: () -> Unit) {
+fun PhotoDetail(photo: Photo, imageLoader: ImageLoader, onBack: () -> Unit, onDownload: () -> Unit) {
     Column(Modifier.fillMaxSize()) {
         TextButton(onClick = onBack) {
             Icon(Icons.Default.ArrowBack, contentDescription = null); Spacer(Modifier.width(6.dp)); Text("Назад к результатам")
         }
-        AsyncImage(model = photo.original, contentDescription = photo.title, modifier = Modifier.fillMaxWidth().weight(1f), contentScale = ContentScale.Fit)
+        AsyncImage(model = ImageRequest.Builder(androidx.compose.ui.platform.LocalContext.current).data(photo.original).crossfade(true).build(), imageLoader = imageLoader, contentDescription = photo.title, modifier = Modifier.fillMaxWidth().weight(1f), contentScale = ContentScale.Fit)
         Text(photo.title.removePrefix("File:"), maxLines = 2, style = MaterialTheme.typography.bodyMedium)
         Text("Источник: Wikimedia Commons · ${photo.mime}", style = MaterialTheme.typography.labelSmall)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
