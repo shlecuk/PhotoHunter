@@ -94,9 +94,14 @@ fun PhotoHunterApp(context: Context) {
             .okHttpClient {
                 OkHttpClient.Builder().addInterceptor { chain ->
                     val request = chain.request().newBuilder()
-                        .header("User-Agent", "PhotoHunter/0.2 (Android photo search)")
-                        .header("Referer", "https://commons.wikimedia.org/")
-                        .build()
+                        .header("User-Agent", "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 PhotoHunter/0.3")
+                    .apply {
+                        // Wikimedia needs its own referrer; do not send it to VK or other CDNs.
+                        if (chain.request().url.host.endsWith("wikimedia.org")) {
+                            header("Referer", "https://commons.wikimedia.org/")
+                        }
+                    }
+                    .build()
                     chain.proceed(request)
                 }.build()
             }
