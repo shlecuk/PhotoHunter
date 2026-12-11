@@ -84,10 +84,10 @@ fun PhotoHunterApp(context: Context) {
         "VK" to "Нужен разрешённый токен VK API.",
         "Instagram" to "Официальный API поддерживает профессиональные аккаунты, но не глобальный поиск.",
         "Facebook" to "Нужны Meta App, разрешения и доступ к конкретным страницам.",
-        "OnlyFans" to "Нет общедоступного официального API для глобального поиска; сторонние API не подключены.",
-        "Fansly" to "Официальный публичный API для глобального поиска не подтверждён.",
-        "Fanvue" to "Нужно подтвердить официальный API и разрешения платформы.",
-        "ManyVids" to "Нужно подтвердить официальный API и разрешения платформы."
+        "OnlyFans" to "Показываются публичные профили и аватары, а не закрытые фото из подписок.",
+        "Fansly" to "Поиск публичных профилей; наличие фотографий зависит от открытых данных профиля.",
+        "Fanvue" to "Поиск публичных профилей и изображений из открытого каталога, не закрытых публикаций.",
+        "ManyVids" to "Источник ориентирован на видео, поэтому не используется для поиска фотографий."
     )
     val imageLoader = remember {
         ImageLoader.Builder(context)
@@ -182,6 +182,9 @@ fun PhotoHunterApp(context: Context) {
                 }
                 Spacer(Modifier.height(6.dp))
                 Text(if (selectedSource == "Wikimedia Commons") "Wikimedia Commons · ${selectedMedia.lowercase()}" else if (selectedSource == "Google Фото") "Импорт выбранных тобой файлов" else "Источник: $selectedSource · ${selectedMedia.lowercase()}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                sourceNotes[selectedSource]?.let { note ->
+                    Text(note, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
+                }
                 Spacer(Modifier.height(8.dp))
                 when {
                     loading -> Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
