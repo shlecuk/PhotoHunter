@@ -67,6 +67,7 @@ fun PhotoHunterApp(context: Context) {
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var selectedSource by remember { mutableStateOf("Wikimedia Commons") }
+    var selectedMedia by remember { mutableStateOf("Фото") }
     var showSettings by remember { mutableStateOf(false) }
     var apifyToken by remember { mutableStateOf(readApifyToken(context)) }
     var tokenDraft by remember { mutableStateOf(apifyToken) }
@@ -131,7 +132,7 @@ fun PhotoHunterApp(context: Context) {
                     if (loading && query.isNotBlank()) {
                         try {
                             if (selectedSource == "Wikimedia Commons") {
-                                photos = searchCommons(query)
+                                photos = searchCommons(query, selectedMedia)
                             } else if (selectedSource == "Google Фото") {
                                 photos = emptyList()
                                 error = "Выбери фотографии через системный пикер."
@@ -140,26 +141,31 @@ fun PhotoHunterApp(context: Context) {
                                 error = "Этот каталог возвращает видео и обложки видео, поэтому он исключён из поиска фотографий."
                             } else {
                                 if (apifyToken.isBlank()) throw IllegalStateException("Добавь Apify API token в настройках (⚙).")
-                                photos = searchApifyPhotos(query, selectedSource, apifyToken)
+                                photos = searchApifyPhotos(query, selectedSource, apifyToken, selectedMedia)
                             }
                             if (photos.isEmpty() && error == null) error = "Фотографии не найдены или источник не вернул доступные изображения."
                         } catch (e: Exception) { error = "Ошибка поиска: ${e.message ?: "проверь подключение"}" }
                         finally { loading = false }
                     }
                 }
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = selectedMedia == "Фото", onClick = { selectedMedia = "Фото"; photos = emptyList(); error = null }, label = { Text("Фото") })
+                    FilterChip(selected = selectedMedia == "Видео", onClick = { selectedMedia = "Видео"; photos = emptyList(); error = null }, label = { Text("Видео") })
+                }
+                Spacer(Modifier.height(4.dp))
                 Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     sources.forEach { source ->
                         FilterChip(selected = selectedSource == source, onClick = {
                             if (source == "Google Фото") {
                                 selectedSource = source
-                                photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                photoPicker.launch(PickVisualMediaRequest(if (selectedMedia == "Фото") ActivityResultContracts.PickVisualMedia.ImageOnly else ActivityResultContracts.PickVisualMedia.VideoOnly))
                             } else { selectedSource = source; photos = emptyList(); error = if (source == "Wikimedia Commons") null else sourceNotes[source] }
                         }, label = { Text(source) })
                     }
                 }
                 Spacer(Modifier.height(6.dp))
-                Text(if (selectedSource == "Wikimedia Commons") "Поиск публичных фотографий · JPG · PNG · WebP" else if (selectedSource == "Google Фото") "Импорт выбранных тобой фотографий" else "Источник: $selectedSource", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(if (selectedSource == "Wikimedia Commons") "Wikimedia Commons · ${selectedMedia.lowercase()}" else if (selectedSource == "Google Фото") "Импорт выбранных тобой файлов" else "Источник: $selectedSource · ${selectedMedia.lowercase()}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(8.dp))
                 when {
                     loading -> Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
@@ -250,7 +256,8 @@ fun PhotoDetail(photo: Photo, imageLoader: ImageLoader, onBack: () -> Unit, onDo
         TextButton(onClick = onBack) {
             Icon(Icons.Default.ArrowBack, contentDescription = null); Spacer(Modifier.width(6.dp)); Text("Назад к результатам")
         }
-        AsyncImage(model = ImageRequest.Builder(androidx.compose.ui.platform.LocalContext.current).data(photo.original).crossfade(true).build(), imageLoader = imageLoader, contentDescription = photo.title, modifier = Modifier.fillMaxWidth().weight(1f), contentScale = ContentScale.Fit)
+        AsyncImage(model = ImageRequest.Builder(androidx.compose.ui.platform.LocalContext.current).data(if (photo.mime.startsWith("video/")) photo.thumbnail else photo.original).crossfade(true).build(), imageLoader = imageLoader, contentDescription = photo.title, modifier = Modifier.fillMaxWidth().weight(1f), contentScale = ContentScale.Fit)
+        if (photo.mime.startsWith("video/")) { Button(onClick = { PhotoActions.openUrl(photo.original) }, modifier = Modifier.fillMaxWidth()) { Text("Открыть видео") } }
         Text(photo.title.removePrefix("File:"), maxLines = 2, style = MaterialTheme.typography.bodyMedium)
         Text("Источник: ${photo.source} · ${photo.mime}", style = MaterialTheme.typography.labelSmall)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -272,7 +279,7 @@ object PhotoActions {
     fun openUrl(url: String) { open?.invoke(url) }
 }
 
-suspend fun searchCommons(query: String): List<Photo> = withContext(Dispatchers.IO) {
+suspend fun searchCommons(query: String, mediaMode: String): List<Photo> = withContext(Dispatchers.IO) {
     val encoded = URLEncoder.encode(query, "UTF-8")
     val url = "https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=$encoded&gsrnamespace=6&gsrlimit=45&prop=imageinfo&iiprop=url%7Cmime&iiurlwidth=600&format=json"
     val request = Request.Builder().url(url).header("User-Agent", "PhotoHunter/0.1 (Android photo search)").build()
@@ -286,7 +293,8 @@ suspend fun searchCommons(query: String): List<Photo> = withContext(Dispatchers.
             val page = pages.getJSONObject(keys.next())
             val info = page.optJSONArray("imageinfo")?.optJSONObject(0) ?: continue
             val mime = info.optString("mime")
-            if (mime !in setOf("image/jpeg", "image/png", "image/webp")) continue
+            if (mediaMode == "Фото" && mime !in setOf("image/jpeg", "image/png", "image/webp")) continue
+            if (mediaMode == "Видео" && !mime.startsWith("video/")) continue
             val original = info.optString("url"); val thumb = info.optString("thumburl", original)
             if (original.isBlank() || thumb.isBlank()) continue
             val title = page.optString("title")
