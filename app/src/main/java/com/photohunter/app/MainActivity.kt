@@ -96,9 +96,18 @@ fun PhotoHunterApp(context: Context) {
                     val request = chain.request().newBuilder()
                         .header("User-Agent", "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 PhotoHunter/0.3")
                     .apply {
-                        // Wikimedia needs its own referrer; do not send it to VK or other CDNs.
-                        if (chain.request().url.host.endsWith("wikimedia.org")) {
-                            header("Referer", "https://commons.wikimedia.org/")
+                        // Some photo CDNs reject image requests without the originating site's referrer.
+                        val host = chain.request().url.host.lowercase()
+                        when {
+                            host.contains("wikimedia.org") -> header("Referer", "https://commons.wikimedia.org/")
+                            host.contains("vk.com") || host.contains("vkuserphoto") || host.contains("userapi.com") ->
+                                header("Referer", "https://vk.com/")
+                            host.contains("instagram") || host.contains("cdninstagram") ->
+                                header("Referer", "https://www.instagram.com/")
+                            host.contains("fbcdn") || host.contains("facebook") ->
+                                header("Referer", "https://www.facebook.com/")
+                            host.contains("twimg") || host.contains("x.com") ->
+                                header("Referer", "https://x.com/")
                         }
                     }
                     .build()
