@@ -42,6 +42,9 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import coil.ImageLoader
 import coil.compose.AsyncImage
 import coil.compose.SubcomposeAsyncImage
@@ -57,9 +60,18 @@ import java.util.concurrent.TimeUnit
 
 data class Photo(val title: String, val thumbnail: String, val original: String, val pageUrl: String, val mime: String, val source: String)
 
+private const val PHOTOHUNTER_UA = "PhotoHunter/0.5 (https://github.com/shlecuk/PhotoHunter)"
 private val http = OkHttpClient.Builder()
     .connectTimeout(15, TimeUnit.SECONDS).readTimeout(25, TimeUnit.SECONDS)
-    .callTimeout(30, TimeUnit.SECONDS).build()
+    .callTimeout(30, TimeUnit.SECONDS)
+    .addInterceptor { chain ->
+        val request = chain.request().newBuilder()
+            .header("User-Agent", PHOTOHUNTER_UA)
+            .header("Api-User-Agent", PHOTOHUNTER_UA)
+            .header("Referer", "https://commons.wikimedia.org/")
+            .build()
+        chain.proceed(request)
+    }.build()
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -78,6 +90,7 @@ fun PhotoHunterApp(context: Context) {
     var selected by remember { mutableStateOf<Photo?>(null) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var googleQuery by remember { mutableStateOf<String?>(null) }
     var source by remember { mutableStateOf("Все источники") }
     val sources = listOf("Все источники", "Openverse", "Wikimedia Commons", "Google Images")
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
@@ -92,10 +105,13 @@ fun PhotoHunterApp(context: Context) {
         if (q.isEmpty() || loading) return
         keyboard?.hide()
         if (source == "Google Images") {
-            val url = "https://www.google.com/search?tbm=isch&q=" + URLEncoder.encode(q, "UTF-8")
-            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+            googleQuery = q
+            photos = emptyList()
+            selected = null
+            error = null
             return
         }
+        googleQuery = null
         loading = true; error = null; photos = emptyList(); selected = null
         scope.launch {
             try {
@@ -139,7 +155,7 @@ fun PhotoHunterApp(context: Context) {
                 Spacer(Modifier.height(10.dp))
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     sources.forEach { item ->
-                        FilterChip(selected = source == item, onClick = { source = item; photos = emptyList(); error = null }, label = { Text(item) })
+                        FilterChip(selected = source == item, onClick = { source = item; photos = emptyList(); selected = null; googleQuery = null; error = null }, label = { Text(item) })
                     }
                 }
                 Spacer(Modifier.height(8.dp))
@@ -154,6 +170,24 @@ fun PhotoHunterApp(context: Context) {
                 Spacer(Modifier.height(10.dp))
                 when {
                     loading -> Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                    googleQuery != null -> AndroidView(
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                        factory = { ctx ->
+                            WebView(ctx).apply {
+                                settings.javaScriptEnabled = true
+                                settings.domStorageEnabled = true
+                                settings.loadsImagesAutomatically = true
+                                webViewClient = WebViewClient()
+                            }
+                        },
+                        update = { view ->
+                            val target = "https://www.google.com/search?tbm=isch&q=" + URLEncoder.encode(googleQuery!!, "UTF-8")
+                            if (view.tag != target) {
+                                view.tag = target
+                                view.loadUrl(target)
+                            }
+                        }
+                    )
                     selected != null -> PhotoDetail(selected!!, imageLoader, { selected = null }, { downloadPhoto(context, selected!!) }, { openUrl(context, selected!!.pageUrl) })
                     photos.isNotEmpty() -> {
                         Text("${photos.size} фотографий", style = MaterialTheme.typography.labelMedium)
@@ -165,7 +199,7 @@ fun PhotoHunterApp(context: Context) {
                         ) {
                             items(photos) { photo ->
                                 SubcomposeAsyncImage(
-                                    model = ImageRequest.Builder(context).data(photo.thumbnail).crossfade(true).build(),
+                                    model = ImageRequest.Builder(context).data(photo.thumbnail).addHeader("User-Agent", PHOTOHUNTER_UA).addHeader("Referer", "https://commons.wikimedia.org/").crossfade(true).build(),
                                     imageLoader = imageLoader, contentDescription = photo.title,
                                     modifier = Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(9.dp)).clickable { selected = photo },
                                     contentScale = ContentScale.Crop,
@@ -195,7 +229,7 @@ fun PhotoDetail(photo: Photo, imageLoader: ImageLoader, onBack: () -> Unit, onDo
         }
         Box(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(10.dp)).background(Color.Black), contentAlignment = Alignment.Center) {
             AsyncImage(
-                model = ImageRequest.Builder(androidx.compose.ui.platform.LocalContext.current).data(photo.original).crossfade(true).build(),
+                model = ImageRequest.Builder(androidx.compose.ui.platform.LocalContext.current).data(photo.original).addHeader("User-Agent", PHOTOHUNTER_UA).addHeader("Referer", "https://commons.wikimedia.org/").crossfade(true).build(),
                 imageLoader = imageLoader, contentDescription = photo.title,
                 modifier = Modifier.fillMaxSize().pointerInput(photo.original) {
                     detectTransformGestures { _, panChange, zoomChange, _ ->
@@ -262,10 +296,10 @@ private fun searchCommonsBlocking(query: String): List<Photo> {
     return out
 }
 private fun getJson(url: String, referer: String? = null): JSONObject {
-    val builder = Request.Builder().url(url).header("User-Agent", "PhotoHunter/0.4 (Android image search)").header("Accept", "application/json")
+    val builder = Request.Builder().url(url).header("User-Agent", PHOTOHUNTER_UA).header("Api-User-Agent", PHOTOHUNTER_UA).header("Accept", "application/json")
     if (referer != null) builder.header("Referer", referer)
     http.newCall(builder.build()).execute().use { response ->
-        if (!response.isSuccessful) error("HTTP ${response.code}")
+        if (!response.isSuccessful) error("HTTP ${response.code}: ${response.message}")
         return JSONObject(response.body?.string() ?: error("Пустой ответ"))
     }
 }
