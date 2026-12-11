@@ -32,11 +32,11 @@ fun writeApifyToken(context: Context, token: String) {
     }
 }
 
-suspend fun searchApifyPhotos(query: String, source: String, token: String): List<Photo> = withContext(Dispatchers.IO) {
+suspend fun searchApifyPhotos(query: String, source: String, token: String, mediaMode: String): List<Photo> = withContext(Dispatchers.IO) {
     val pair = when (source) {
         "X" -> "first-penguin~x-search-posts-scraper" to JSONObject().put("searchTerms", JSONArray().put(query)).put("sort", "latest").put("maxItemsPerQuery", 25)
         "Instagram" -> "socialscrape~instagram-search-scraper" to JSONObject().put("endpoint", "search.popular").put("query", query)
-        "VK" -> "solidrows~vk-posts-scraper" to JSONObject().put("searchQueries", JSONArray().put(query)).put("maxPostsPerSource", 25).put("includeComments", false)
+        "VK" -> "solidrows~vk-posts-scraper" to JSONObject().put("sources", JSONArray()).put("searchQueries", JSONArray().put(query)).put("maxPostsPerSource", 25).put("maxPostsToScan", 500).put("includeComments", false)
         "Facebook" -> "topapi~facebook-search-posts-scraper" to JSONObject().put("searchQueries", JSONArray().put(query)).put("maxPostsPerQuery", 25)
         "OnlyFans" -> "deepmine~onlyfans-discovery-scraper" to JSONObject().put("searchMode", "query").put("keywords", JSONArray().put(query)).put("maxResults", 25).put("sortBy", "photos")
         "Fansly" -> "bovi~fansly-scraper" to JSONObject().put("action", "search-creators").put("query", query).put("maxResults", 25)
@@ -57,38 +57,85 @@ suspend fun searchApifyPhotos(query: String, source: String, token: String): Lis
         val output = mutableListOf<Photo>()
         for (i in 0 until rows.length()) {
             val row = rows.optJSONObject(i) ?: continue
-            extractImages(row, source, output)
+            extractImages(row, source, mediaMode, output)
         }
         output.distinctBy { it.thumbnail }.take(45)
     }
 }
 
-private fun extractImages(row: JSONObject, source: String, output: MutableList<Photo>) {
+private fun extractImages(row: JSONObject, source: String, mediaMode: String, output: MutableList<Photo>) {
     val title = row.optString("text").ifBlank { row.optString("caption") }.ifBlank { row.optString("title") }.ifBlank { row.optString("name") }.ifBlank { source }
     val postUrl = row.optString("postUrl").ifBlank { row.optString("permalink") }.ifBlank { row.optString("post_url") }.ifBlank { row.optString("url") }.ifBlank { row.optString("profileUrl") }
-    val urls = linkedSetOf<String>()
-    fun add(s: String) {
-        val value = s.trim(); val low = value.lowercase()
-        if (low.startsWith("https://") && !low.contains(".mp4") && !low.contains(".mov") && !low.contains(".webm") && !low.contains("video")) urls.add(value)
+    if (source == "VK") {
+        val images = row.optJSONArray("images")
+        if (mediaMode == "Фото" && images != null) {
+            for (i in 0 until images.length()) {
+                val url = images.optString(i)
+                if (url.startsWith("https://")) output.add(Photo(title.take(160), url, url, postUrl, "image/*", source, false))
+            }
+        }
+        val attachments = row.optJSONArray("attachments")
+        if (attachments != null) {
+            for (i in 0 until attachments.length()) {
+                val attachment = attachments.optJSONObject(i) ?: continue
+                val type = attachment.optString("type").lowercase()
+                if (mediaMode == "Фото" && type == "photo") {
+                    val photo = attachment.optJSONObject("photo") ?: attachment
+                    val url = photo.optString("url").ifBlank { photo.optString("src") }
+                    if (url.startsWith("https://")) output.add(Photo(title.take(160), url, url, postUrl, "image/*", source, false))
+                } else if (mediaMode == "Видео" && type == "video") {
+                    val video = attachment.optJSONObject("video") ?: attachment
+                    val videoUrl = video.optString("url")
+                    val preview = video.optJSONObject("preview")?.let { findFirstUrl(it) }.orEmpty()
+                    if (videoUrl.startsWith("https://")) output.add(Photo(video.optString("title").ifBlank { title }.take(160), preview.ifBlank { videoUrl }, videoUrl, postUrl.ifBlank { videoUrl }, "video/*", source, false))
+                }
+            }
+        }
+        return
     }
-    fun walk(value: Any?, key: String = "") {
+    val found = linkedMapOf<String, String>()
+    fun walk(value: Any?, parentKey: String = "") {
         when (value) {
             is JSONObject -> {
                 val keys = value.keys()
                 while (keys.hasNext()) {
-                    val k = keys.next(); val v = value.opt(k); val n = k.lowercase()
-                    if (n.contains("image") || n.contains("photo") || n.contains("picture") || n.contains("thumbnail") || n.contains("avatar") || n.contains("banner") || n.contains("cover") || n.contains("preview") || n.contains("displayurl") || n == "media" || n == "attachments" || ((n == "url" || n == "src" || n == "source") && (key.contains("media") || key.contains("photo") || key.contains("attachment")))) {
-                        if (v is String) add(v) else walk(v, k)
-                    } else if (v is JSONObject || v is JSONArray) walk(v, k)
+                    val k = keys.next()
+                    val v = value.opt(k)
+                    if (v is String) {
+                        val low = v.lowercase()
+                        val videoContext = parentKey.contains("video") || k.lowercase().contains("video")
+                        val imageContext = parentKey.contains("image") || parentKey.contains("photo") || k.lowercase().contains("image") || k.lowercase().contains("photo") || k.lowercase().contains("thumbnail") || k.lowercase().contains("preview")
+                        val isVideoUrl = low.contains(".mp4") || low.contains(".mov") || low.contains(".m3u8") || low.contains(".webm")
+                        if (mediaMode == "Видео" && (videoContext || isVideoUrl) && v.startsWith("https://") && !low.contains("thumbnail") && !low.contains("preview")) found[v] = "video/*"
+                        if (mediaMode == "Фото" && imageContext && !isVideoUrl && v.startsWith("https://")) found[v] = "image/*"
+                    } else if (v is JSONObject || v is JSONArray) walk(v, k.lowercase())
                 }
             }
-            is JSONArray -> for (i in 0 until value.length()) walk(value.opt(i), key)
-            is String -> if (key.isNotBlank()) add(value)
+            is JSONArray -> for (i in 0 until value.length()) {
+                val v = value.opt(i)
+                if (v is String && mediaMode == "Фото" && (parentKey.contains("image") || parentKey.contains("photo")) && v.startsWith("https://")) found[v] = "image/*"
+                else walk(v, parentKey)
+            }
         }
     }
     walk(row)
-    for (url in urls) {
-        output.add(Photo(title.take(160), url, url, postUrl, "image/*", source, false))
+    for ((url, mime) in found) {
+        output.add(Photo(title.take(160), url, url, postUrl, mime, source, false))
         if (output.size >= 60) return
     }
+}
+
+private fun findFirstUrl(obj: JSONObject): String {
+    val keys = obj.keys()
+    while (keys.hasNext()) {
+        val value = obj.opt(keys.next())
+        if (value is String && value.startsWith("https://")) return value
+        if (value is JSONObject) { val nested = findFirstUrl(value); if (nested.isNotBlank()) return nested }
+        if (value is JSONArray) for (i in 0 until value.length()) {
+            val item = value.opt(i)
+            if (item is String && item.startsWith("https://")) return item
+            if (item is JSONObject) { val nested = findFirstUrl(item); if (nested.isNotBlank()) return nested }
+        }
+    }
+    return ""
 }
