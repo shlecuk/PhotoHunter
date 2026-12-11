@@ -4,6 +4,8 @@
     <application
         android:allowBackup="true"
         android:label="PhotoHunter"
+        android:icon="@drawable/ic_photohunter"
+        android:roundIcon="@drawable/ic_photohunter"
         android:theme="@android:style/Theme.Material.Light.NoActionBar"
         android:usesCleartextTraffic="false">
         <activity
