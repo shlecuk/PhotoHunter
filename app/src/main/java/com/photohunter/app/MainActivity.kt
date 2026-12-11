@@ -1,0 +1,191 @@
+package com.photohunter.app
+
+import android.app.DownloadManager
+import android.content.Context
+import android.net.Uri
+import android.os.Bundle
+import android.os.Environment
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONObject
+import java.net.URLEncoder
+
+data class Photo(val title: String, val thumbnail: String, val original: String, val pageUrl: String, val mime: String)
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        PhotoActions.open = { url ->
+            startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse(url)))
+        }
+        setContent { PhotoHunterApp(this) }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PhotoHunterApp(context: Context) {
+    var query by remember { mutableStateOf("") }
+    var photos by remember { mutableStateOf<List<Photo>>(emptyList()) }
+    var selected by remember { mutableStateOf<Photo?>(null) }
+    var loading by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    MaterialTheme(colorScheme = darkColorScheme()) {
+        Scaffold(topBar = {
+            TopAppBar(title = {
+                Column {
+                    Text("PhotoHunter", fontWeight = FontWeight.Bold)
+                    Text("Поиск фотографий · без видео", style = MaterialTheme.typography.labelSmall)
+                }
+            })
+        }) { padding ->
+            Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 14.dp)) {
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = query, onValueChange = { query = it },
+                    modifier = Modifier.fillMaxWidth(), singleLine = true,
+                    placeholder = { Text("Что ищем? Например, BMW M5 E60") },
+                    trailingIcon = {
+                        IconButton(enabled = query.isNotBlank() && !loading, onClick = {
+                            loading = true; error = null; photos = emptyList(); selected = null
+                        }) { Icon(Icons.Default.Search, contentDescription = "Search") }
+                    }
+                )
+                LaunchedEffect(loading, query) {
+                    if (loading && query.isNotBlank()) {
+                        try {
+                            photos = searchCommons(query)
+                            if (photos.isEmpty()) error = "Фотографии не найдены. Попробуй другой запрос."
+                        } catch (e: Exception) {
+                            error = "Ошибка поиска: ${e.message ?: "проверь подключение"}"
+                        } finally { loading = false }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    AssistChip(onClick = {}, label = { Text("Wikimedia Commons") })
+                    Spacer(Modifier.width(8.dp))
+                    Text("Только JPG · PNG · WebP", style = MaterialTheme.typography.labelSmall)
+                }
+                Spacer(Modifier.height(8.dp))
+                when {
+                    loading -> Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                    selected != null -> PhotoDetail(selected!!, { selected = null }, { downloadPhoto(context, selected!!) })
+                    photos.isNotEmpty() -> {
+                        Text("${photos.size} фотографий", style = MaterialTheme.typography.labelMedium)
+                        Spacer(Modifier.height(8.dp))
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(3), modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(bottom = 18.dp),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            items(photos) { photo ->
+                                AsyncImage(
+                                    model = photo.thumbnail, contentDescription = photo.title,
+                                    modifier = Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(8.dp)).clickable { selected = photo },
+                                    contentScale = ContentScale.Crop
+                                )
+                            }
+                        }
+                    }
+                    error != null -> Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                        Text(error!!, color = MaterialTheme.colorScheme.error)
+                    }
+                    else -> Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("Найди нужные фотографии", style = MaterialTheme.typography.titleMedium)
+                            Text("Введи тему в поиске выше", style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun PhotoDetail(photo: Photo, onBack: () -> Unit, onDownload: () -> Unit) {
+    Column(Modifier.fillMaxSize()) {
+        TextButton(onClick = onBack) {
+            Icon(Icons.Default.ArrowBack, contentDescription = null); Spacer(Modifier.width(6.dp)); Text("Назад к результатам")
+        }
+        AsyncImage(model = photo.original, contentDescription = photo.title, modifier = Modifier.fillMaxWidth().weight(1f), contentScale = ContentScale.Fit)
+        Text(photo.title.removePrefix("File:"), maxLines = 2, style = MaterialTheme.typography.bodyMedium)
+        Text("Источник: Wikimedia Commons · ${photo.mime}", style = MaterialTheme.typography.labelSmall)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = onDownload, modifier = Modifier.weight(1f)) {
+                Icon(Icons.Default.Download, contentDescription = null); Spacer(Modifier.width(6.dp)); Text("Скачать")
+            }
+            OutlinedButton(onClick = { PhotoActions.openUrl(photo.pageUrl) }, modifier = Modifier.weight(1f)) {
+                Icon(Icons.Default.OpenInNew, contentDescription = null); Spacer(Modifier.width(6.dp)); Text("Источник")
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+    }
+}
+
+object PhotoActions {
+    var open: ((String) -> Unit)? = null
+    fun openUrl(url: String) { open?.invoke(url) }
+}
+
+suspend fun searchCommons(query: String): List<Photo> = withContext(Dispatchers.IO) {
+    val encoded = URLEncoder.encode(query, "UTF-8")
+    val url = "https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=$encoded&gsrnamespace=6&gsrlimit=45&prop=imageinfo&iiprop=url%7Cmime&iiurlwidth=600&format=json"
+    val request = Request.Builder().url(url).header("User-Agent", "PhotoHunter/0.1 (Android photo search)").build()
+    OkHttpClient().newCall(request).execute().use { response ->
+        if (!response.isSuccessful) error("HTTP ${response.code}")
+        val body = response.body?.string() ?: error("Пустой ответ сервера")
+        val pages = JSONObject(body).optJSONObject("query")?.optJSONObject("pages") ?: return@withContext emptyList()
+        val result = mutableListOf<Photo>()
+        val keys = pages.keys()
+        while (keys.hasNext()) {
+            val page = pages.getJSONObject(keys.next())
+            val info = page.optJSONArray("imageinfo")?.optJSONObject(0) ?: continue
+            val mime = info.optString("mime")
+            if (mime !in setOf("image/jpeg", "image/png", "image/webp")) continue
+            val original = info.optString("url"); val thumb = info.optString("thumburl", original)
+            if (original.isBlank() || thumb.isBlank()) continue
+            val title = page.optString("title")
+            val pageUrl = "https://commons.wikimedia.org/wiki/" + URLEncoder.encode(title.replace(' ', '_'), "UTF-8")
+            result.add(Photo(title, thumb, original, pageUrl, mime))
+        }
+        result
+    }
+}
+
+fun downloadPhoto(context: Context, photo: Photo) {
+    val filename = photo.title.substringAfter("File:").replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "photohunter-image" }
+    val request = DownloadManager.Request(Uri.parse(photo.original))
+        .setTitle(filename).setDescription("PhotoHunter · Wikimedia Commons")
+        .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+        .setDestinationInExternalPublicDir(Environment.DIRECTORY_PICTURES, "PhotoHunter/$filename")
+        .setAllowedOverMetered(true).setAllowedOverRoaming(false)
+    (context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager).enqueue(request)
+}
