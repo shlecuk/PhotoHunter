@@ -35,6 +35,10 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
 import coil.ImageLoader
 import coil.request.ImageRequest
 import coil.compose.AsyncImage
@@ -271,23 +275,73 @@ fun PhotoHunterApp(context: Context) {
 
 @Composable
 fun PhotoDetail(photo: Photo, imageLoader: ImageLoader, onBack: () -> Unit, onDownload: () -> Unit) {
+    var zoom by remember(photo.original) { mutableFloatStateOf(1f) }
+    var pan by remember(photo.original) { mutableStateOf(Offset.Zero) }
     Column(Modifier.fillMaxSize()) {
-        TextButton(onClick = onBack) {
-            Icon(Icons.Default.ArrowBack, contentDescription = null); Spacer(Modifier.width(6.dp)); Text("Назад к результатам")
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = onBack) {
+                Icon(Icons.Default.ArrowBack, contentDescription = null)
+                Spacer(Modifier.width(6.dp))
+                Text("Назад к результатам")
+            }
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick = { zoom = 1f; pan = Offset.Zero }, enabled = zoom > 1f) {
+                Text("Сбросить зум")
+            }
         }
-        AsyncImage(model = ImageRequest.Builder(androidx.compose.ui.platform.LocalContext.current).data(if (photo.mime.startsWith("video/")) photo.thumbnail else photo.original).crossfade(true).build(), imageLoader = imageLoader, contentDescription = photo.title, modifier = Modifier.fillMaxWidth().weight(1f), contentScale = ContentScale.Fit)
-        if (photo.mime.startsWith("video/")) { Button(onClick = { PhotoActions.openUrl(photo.original) }, modifier = Modifier.fillMaxWidth()) { Text("Открыть видео") } }
+        Box(
+            Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(10.dp))
+                .background(Color.Black),
+            contentAlignment = Alignment.Center
+        ) {
+            AsyncImage(
+                model = ImageRequest.Builder(androidx.compose.ui.platform.LocalContext.current)
+                    .data(if (photo.mime.startsWith("video/")) photo.thumbnail else photo.original)
+                    .crossfade(true).build(),
+                imageLoader = imageLoader,
+                contentDescription = photo.title,
+                modifier = Modifier.fillMaxSize()
+                    .pointerInput(photo.original) {
+                        detectTransformGestures { _, panChange, zoomChange, _ ->
+                            zoom = (zoom * zoomChange).coerceIn(1f, 6f)
+                            pan = if (zoom <= 1f) Offset.Zero else pan + panChange
+                        }
+                    }
+                    .graphicsLayer {
+                        scaleX = zoom
+                        scaleY = zoom
+                        translationX = pan.x
+                        translationY = pan.y
+                    },
+                contentScale = ContentScale.Fit
+            )
+            if (zoom == 1f) {
+                Text("Увеличивай двумя пальцами", Modifier.align(Alignment.BottomCenter)
+                    .padding(12.dp).background(Color(0x99000000), RoundedCornerShape(8.dp))
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                    color = Color.White, style = MaterialTheme.typography.labelMedium)
+            }
+        }
+        if (photo.mime.startsWith("video/")) {
+            Button(onClick = { PhotoActions.openUrl(photo.original) }, modifier = Modifier.fillMaxWidth()) { Text("Открыть видео") }
+        }
         Text(photo.title.removePrefix("File:"), maxLines = 2, style = MaterialTheme.typography.bodyMedium)
         Text("Источник: ${photo.source} · ${photo.mime}", style = MaterialTheme.typography.labelSmall)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (!photo.isLocal) {
                 Button(onClick = onDownload, modifier = Modifier.weight(1f)) {
-                    Icon(Icons.Default.Download, contentDescription = null); Spacer(Modifier.width(6.dp)); Text("Скачать")
+                    Icon(Icons.Default.Download, contentDescription = null)
+                    Spacer(Modifier.width(6.dp))
+                    Text("Скачать")
                 }
                 OutlinedButton(onClick = { PhotoActions.openUrl(photo.pageUrl) }, modifier = Modifier.weight(1f)) {
-                    Icon(Icons.Default.OpenInNew, contentDescription = null); Spacer(Modifier.width(6.dp)); Text("Источник")
+                    Icon(Icons.Default.OpenInNew, contentDescription = null)
+                    Spacer(Modifier.width(6.dp))
+                    Text("Источник")
                 }
-            } else { Text("Фото уже доступно в выбранной библиотеке Google Фото", style = MaterialTheme.typography.labelSmall) }
+            } else {
+                Text("Фото уже доступно в выбранной библиотеке Google Фото", style = MaterialTheme.typography.labelSmall)
+            }
         }
         Spacer(Modifier.height(10.dp))
     }
