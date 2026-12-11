@@ -204,15 +204,14 @@ fun PhotoHunterApp(context: Context) {
                             horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             items(photos) { photo ->
+                                var useOriginal by remember(photo.thumbnail) { mutableStateOf(false) }
                                 SubcomposeAsyncImage(
-                                    model = ImageRequest.Builder(context).data(photo.thumbnail).addHeader("User-Agent", PHOTOHUNTER_UA).addHeader("Accept", "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8").apply { if (photo.source == "Wikimedia Commons") addHeader("Referer", "https://commons.wikimedia.org/") }.crossfade(true).build(),
+                                    model = ImageRequest.Builder(context).data(if (useOriginal) photo.original else photo.thumbnail).addHeader("User-Agent", PHOTOHUNTER_UA).addHeader("Accept", "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8").apply { if (photo.source == "Wikimedia Commons") addHeader("Referer", "https://commons.wikimedia.org/") }.crossfade(true).build(),
                                     imageLoader = imageLoader, contentDescription = photo.title,
                                     modifier = Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(9.dp)).clickable { selected = photo },
                                     contentScale = ContentScale.Crop,
-                                    onError = { state ->
-                                        if (photo.thumbnail != photo.original && state.result.throwable != null) {
-                                            // Coil retries the original file if the thumbnail host rejects the request.
-                                        }
+                                    onError = {
+                                        if (!useOriginal && photo.thumbnail != photo.original) useOriginal = true
                                     },
                                     loading = { Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) { CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(20.dp)) } },
                                     error = { Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) { Text("Нет фото", style = MaterialTheme.typography.labelSmall) } }
@@ -273,7 +272,7 @@ private suspend fun searchOpenverse(query: String): List<Photo> = withContext(Di
         searchOpenverseBlocking(query)
     } catch (e: Exception) {
         // Openverse may reject anonymous requests; keep search usable via Commons.
-        if (e.message?.contains("401") == true || e.message?.contains("Unauthorized", true) == true) {
+        if (e.message?.contains("401") == true || e.message?.contains("403") == true || e.message?.contains("429") == true || e.message?.contains("Unauthorized", true) == true) {
             searchCommonsBlocking(query)
         } else throw e
     }
