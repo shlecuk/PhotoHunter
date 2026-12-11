@@ -73,7 +73,7 @@ fun PhotoHunterApp(context: Context) {
     var tokenDraft by remember { mutableStateOf(apifyToken) }
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) {
-            val item = Photo("Фото из Google Фото", uri.toString(), uri.toString(), "", "image/*", "Google Фото", true)
+            val item = Photo(if (selectedMedia == "Фото") "Фото из Google Фото" else "Видео из Google Фото", uri.toString(), uri.toString(), "", if (selectedMedia == "Фото") "image/*" else "video/*", "Google Фото", true)
             photos = listOf(item); selected = null; error = null
         }
     }
