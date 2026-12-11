@@ -64,121 +64,108 @@ suspend fun searchApifyPhotos(query: String, source: String, token: String, medi
 }
 
 private fun extractImages(row: JSONObject, source: String, mediaMode: String, output: MutableList<Photo>) {
-    val title = row.optString("text").ifBlank { row.optString("caption") }.ifBlank { row.optString("title") }.ifBlank { row.optString("name") }.ifBlank { source }
-    val postUrl = row.optString("postUrl").ifBlank { row.optString("permalink") }.ifBlank { row.optString("post_url") }.ifBlank { row.optString("url") }.ifBlank { row.optString("profileUrl") }
-    if (source == "VK") {
-        fun addUrl(url: String, mime: String = "image/jpeg") {
-            val clean = url.trim()
-            if (clean.startsWith("https://") && !clean.contains(" ")) {
-                output.add(Photo(title.take(160), clean, clean, postUrl, mime, source, false))
-            }
-        }
-        fun addPhotoObject(photo: JSONObject) {
-            // The actor may return a direct URL or VK's original sizes[] structure.
-            val direct = photo.optString("url")
-                .ifBlank { photo.optString("src") }
-                .ifBlank { photo.optString("photoUrl") }
-            if (direct.isNotBlank()) {
-                addUrl(direct)
-                return
-            }
-            val sizes = photo.optJSONArray("sizes") ?: photo.optJSONArray("photoSizes")
-            if (sizes != null) {
-                var bestUrl = ""
-                var bestArea = -1L
-                for (j in 0 until sizes.length()) {
-                    val size = sizes.optJSONObject(j) ?: continue
-                    val candidate = size.optString("url").ifBlank { size.optString("src") }
-                    val area = size.optLong("width") * size.optLong("height")
-                    if (candidate.isNotBlank() && area >= bestArea) {
-                        bestArea = area
-                        bestUrl = candidate
-                    }
-                }
-                addUrl(bestUrl)
-            }
-        }
+    val title = row.optString("text").ifBlank { row.optString("caption") }
+        .ifBlank { row.optString("description") }.ifBlank { row.optString("title") }
+        .ifBlank { row.optString("name") }.ifBlank { source }
+    val postUrl = row.optString("postUrl").ifBlank { row.optString("permalink") }
+        .ifBlank { row.optString("post_url") }.ifBlank { row.optString("url") }
+        .ifBlank { row.optString("profileUrl") }
 
-        val photoUrls = row.optJSONArray("photoUrls") ?: row.optJSONArray("images")
-        if (mediaMode == "Фото" && photoUrls != null) {
-            for (i in 0 until photoUrls.length()) {
-                when (val value = photoUrls.opt(i)) {
-                    is String -> addUrl(value)
-                    is JSONObject -> addPhotoObject(value)
-                }
-            }
-        }
-
-        val attachments = row.optJSONArray("attachments")
-        if (attachments != null) {
-            for (i in 0 until attachments.length()) {
-                val attachment = attachments.optJSONObject(i) ?: continue
-                val type = attachment.optString("type").lowercase()
-                if (mediaMode == "Фото" && type in setOf("photo", "image")) {
-                    val photo = attachment.optJSONObject("photo") ?: attachment
-                    addPhotoObject(photo)
-                } else if (mediaMode == "Видео" && type in setOf("video", "clip")) {
-                    val video = attachment.optJSONObject("video") ?: attachment
-                    val videoUrl = video.optString("url")
-                        .ifBlank { video.optString("player") }
-                        .ifBlank { video.optString("link") }
-                    val preview = video.optJSONObject("preview")?.let { findFirstUrl(it) }
-                        .orEmpty()
-                        .ifBlank { video.optString("previewUrl") }
-                    if (videoUrl.startsWith("https://")) {
-                        output.add(Photo(
-                            video.optString("title").ifBlank { title }.take(160),
-                            preview.ifBlank { videoUrl },
-                            videoUrl,
-                            postUrl.ifBlank { videoUrl },
-                            "video/*",
-                            source,
-                            false
-                        ))
-                    }
-                }
-            }
-        }
-
-        // Some actor versions put media under copyHistory or repost.original.
-        if (mediaMode == "Фото" && output.none { it.source == source && it.pageUrl == postUrl }) {
-            val imageUrl = row.optString("imageUrl").ifBlank { row.optString("photo") }
-            addUrl(imageUrl)
-        }
-        return
-    }
     val found = linkedMapOf<String, String>()
-    fun walk(value: Any?, parentKey: String = "") {
+    val imageKeys = setOf("image", "images", "photo", "photos", "picture", "pictures",
+        "photourls", "imageurls", "displayurl", "display_url", "thumbnail", "thumbnails",
+        "preview", "previewurl", "cover", "media", "attachments", "sizes")
+    val videoKeys = setOf("video", "videos", "videourls", "video_url", "videourl")
+    fun validUrl(value: String): Boolean {
+        val u = value.trim().lowercase()
+        return (u.startsWith("https://") || u.startsWith("http://")) &&
+            !u.startsWith("https://www.instagram.com/p/") &&
+            !u.contains("data:image") && !u.endsWith(".svg")
+    }
+    fun addImage(value: String) {
+        val u = value.trim()
+        val low = u.lowercase()
+        if (validUrl(u) && !low.substringBefore('?').endsWith(".mp4") &&
+            !low.substringBefore('?').endsWith(".mov") &&
+            !low.substringBefore('?').endsWith(".webm") &&
+            !low.substringBefore('?').endsWith(".m3u8")) found[u] = "image/*"
+    }
+    fun addVideo(value: String) {
+        val u = value.trim()
+        if (validUrl(u) && (u.contains(".mp4") || u.contains(".m3u8") ||
+                u.contains(".mov") || u.contains(".webm") || u.contains("video"))) found[u] = "video/*"
+    }
+    fun bestSize(obj: JSONObject): String {
+        val sizes = obj.optJSONArray("sizes") ?: obj.optJSONArray("photoSizes")
+        if (sizes == null) return ""
+        var best = ""
+        var area = -1L
+        for (i in 0 until sizes.length()) {
+            val item = sizes.optJSONObject(i) ?: continue
+            val url = item.optString("url").ifBlank { item.optString("src") }
+            val pixels = item.optLong("width") * item.optLong("height")
+            if (url.isNotBlank() && pixels >= area) { best = url; area = pixels }
+        }
+        return best
+    }
+    fun walk(value: Any?, parentKey: String = "", inheritedImage: Boolean = false, inheritedVideo: Boolean = false) {
         when (value) {
             is JSONObject -> {
                 val keys = value.keys()
                 while (keys.hasNext()) {
-                    val k = keys.next()
-                    val v = value.opt(k)
-                    if (v is String) {
-                        val low = v.lowercase()
-                        val videoContext = parentKey.contains("video") || k.lowercase().contains("video")
-                        val imageContext = parentKey.contains("image") || parentKey.contains("photo") || k.lowercase().contains("image") || k.lowercase().contains("photo") || k.lowercase().contains("thumbnail") || k.lowercase().contains("preview")
-                        val isVideoUrl = low.contains(".mp4") || low.contains(".mov") || low.contains(".m3u8") || low.contains(".webm")
-                        if (mediaMode == "Видео" && (videoContext || isVideoUrl) && v.startsWith("https://") && !low.contains("thumbnail") && !low.contains("preview")) found[v] = "video/*"
-                        if (mediaMode == "Фото" && imageContext && !isVideoUrl && v.startsWith("https://")) found[v] = "image/*"
-                    } else if (v is JSONObject || v is JSONArray) walk(v, k.lowercase())
+                    val key = keys.next()
+                    val child = value.opt(key)
+                    val k = key.lowercase()
+                    val imageContext = inheritedImage || imageKeys.any { k.contains(it) }
+                    val videoContext = inheritedVideo || videoKeys.any { k.contains(it) }
+                    when (child) {
+                        is String -> {
+                            if (mediaMode == "Фото" && imageContext) addImage(child)
+                            if (mediaMode == "Видео" && videoContext) addVideo(child)
+                        }
+                        is JSONObject -> {
+                            // VK photo objects often contain sizes[]; select the largest image.
+                            if (mediaMode == "Фото" && (imageContext || source == "VK" && k == "attachment")) {
+                                val best = bestSize(child)
+                                if (best.isNotBlank()) addImage(best)
+                            }
+                            walk(child, k, imageContext, videoContext)
+                        }
+                        is JSONArray -> walk(child, k, imageContext, videoContext)
+                    }
                 }
             }
             is JSONArray -> for (i in 0 until value.length()) {
-                val v = value.opt(i)
-                if (v is String && mediaMode == "Фото" && (parentKey.contains("image") || parentKey.contains("photo")) && v.startsWith("https://")) found[v] = "image/*"
-                else walk(v, parentKey)
+                val child = value.opt(i)
+                when (child) {
+                    is String -> {
+                        if (mediaMode == "Фото" && inheritedImage) addImage(child)
+                        if (mediaMode == "Видео" && inheritedVideo) addVideo(child)
+                    }
+                    is JSONObject -> {
+                        if (mediaMode == "Фото" && inheritedImage) {
+                            val best = bestSize(child)
+                            if (best.isNotBlank()) addImage(best)
+                        }
+                        walk(child, parentKey, inheritedImage, inheritedVideo)
+                    }
+                    is JSONArray -> walk(child, parentKey, inheritedImage, inheritedVideo)
+                }
             }
         }
     }
-    walk(row)
+
+    // Handle the common dataset wrappers returned by different Apify actors.
+    val wrapped = row.optJSONArray("data") ?: row.optJSONArray("results")
+        ?: row.optJSONArray("items") ?: row.optJSONArray("posts")
+    if (wrapped != null) walk(wrapped, "data")
+    else walk(row)
+
     for ((url, mime) in found) {
         output.add(Photo(title.take(160), url, url, postUrl, mime, source, false))
         if (output.size >= 60) return
     }
 }
-
 private fun findFirstUrl(obj: JSONObject): String {
     val keys = obj.keys()
     while (keys.hasNext()) {
