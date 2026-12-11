@@ -45,7 +45,7 @@ suspend fun searchApifyPhotos(query: String, source: String, token: String): Lis
     }
     val client = OkHttpClient.Builder().callTimeout(Duration.ofSeconds(180)).connectTimeout(Duration.ofSeconds(20)).readTimeout(Duration.ofSeconds(180)).build()
     val body = pair.second.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
-    val request = Request.Builder().url("https://api.apify.com/v2/acts/" + pair.first + "/run-sync-get-dataset-items?timeout=150&limit=50&format=json&clean=true")
+    val request = Request.Builder().url("https://api.apify.com/v2/acts/" + pair.first + "/run-sync-get-dataset-items?timeout=150&limit=50&format=json&clean=true&maxItems=30&maxTotalChargeUsd=0.25")
         .header("Authorization", "Bearer " + token).post(body).build()
     client.newCall(request).execute().use { response ->
         val responseText = response.body?.string().orEmpty()
@@ -77,7 +77,7 @@ private fun extractImages(row: JSONObject, source: String, output: MutableList<P
                 val keys = value.keys()
                 while (keys.hasNext()) {
                     val k = keys.next(); val v = value.opt(k); val n = k.lowercase()
-                    if (n.contains("image") || n.contains("photo") || n.contains("picture") || n.contains("thumbnail") || n.contains("avatar") || n.contains("banner") || n.contains("cover") || n.contains("preview") || n.contains("displayurl")) {
+                    if (n.contains("image") || n.contains("photo") || n.contains("picture") || n.contains("thumbnail") || n.contains("avatar") || n.contains("banner") || n.contains("cover") || n.contains("preview") || n.contains("displayurl") || n == "media" || n == "attachments" || ((n == "url" || n == "src" || n == "source") && (key.contains("media") || key.contains("photo") || key.contains("attachment")))) {
                         if (v is String) add(v) else walk(v, k)
                     } else if (v is JSONObject || v is JSONArray) walk(v, k)
                 }
