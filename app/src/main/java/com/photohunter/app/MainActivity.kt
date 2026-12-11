@@ -24,7 +24,9 @@ import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -65,6 +67,9 @@ fun PhotoHunterApp(context: Context) {
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var selectedSource by remember { mutableStateOf("Wikimedia Commons") }
+    var showSettings by remember { mutableStateOf(false) }
+    var apifyToken by remember { mutableStateOf(readApifyToken(context)) }
+    var tokenDraft by remember { mutableStateOf(apifyToken) }
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) {
             val item = Photo("Фото из Google Фото", uri.toString(), uri.toString(), "", "image/*", "Google Фото", true)
@@ -104,6 +109,10 @@ fun PhotoHunterApp(context: Context) {
                     Text("PhotoHunter", fontWeight = FontWeight.Bold)
                     Text("Поиск фотографий · без видео", style = MaterialTheme.typography.labelSmall)
                 }
+            }, actions = {
+                IconButton(onClick = { tokenDraft = apifyToken; showSettings = true }) {
+                    Icon(Icons.Default.Settings, contentDescription = "Настройки API")
+                }
             })
         }) { padding ->
             Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 14.dp)) {
@@ -123,8 +132,17 @@ fun PhotoHunterApp(context: Context) {
                         try {
                             if (selectedSource == "Wikimedia Commons") {
                                 photos = searchCommons(query)
-                                if (photos.isEmpty()) error = "Фотографии не найдены. Попробуй другой запрос."
-                            } else { photos = emptyList(); error = sourceNotes[selectedSource] ?: "Этот источник пока не подключён." }
+                            } else if (selectedSource == "Google Фото") {
+                                photos = emptyList()
+                                error = "Выбери фотографии через системный пикер."
+                            } else if (selectedSource == "ManyVids") {
+                                photos = emptyList()
+                                error = "Этот каталог возвращает видео и обложки видео, поэтому он исключён из поиска фотографий."
+                            } else {
+                                if (apifyToken.isBlank()) error("Добавь Apify API token в настройках (⚙).")
+                                photos = searchApifyPhotos(query, selectedSource, apifyToken)
+                            }
+                            if (photos.isEmpty() && error == null) error = "Фотографии не найдены или источник не вернул доступные изображения."
                         } catch (e: Exception) { error = "Ошибка поиска: ${e.message ?: "проверь подключение"}" }
                         finally { loading = false }
                     }
@@ -189,6 +207,39 @@ fun PhotoHunterApp(context: Context) {
                     }
                 }
             }
+        }
+        if (showSettings) {
+            AlertDialog(
+                onDismissRequest = { showSettings = false },
+                title = { Text("Настройки Apify") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Вставь API token Apify. Он хранится зашифрованно на телефоне, а не внутри APK.")
+                        OutlinedTextField(
+                            value = tokenDraft, onValueChange = { tokenDraft = it.trim() },
+                            label = { Text("Apify API token") }, singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        TextButton(onClick = { PhotoActions.openUrl("https://console.apify.com/settings/integrations") }) {
+                            Text("Открыть Apify Integrations")
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        writeApifyToken(context, tokenDraft)
+                        apifyToken = tokenDraft
+                        showSettings = false
+                    }) { Text("Сохранить") }
+                },
+                dismissButton = {
+                    TextButton(onClick = {
+                        tokenDraft = ""; writeApifyToken(context, "")
+                        apifyToken = ""; showSettings = false
+                    }) { Text("Удалить токен") }
+                }
+            )
         }
     }
 }
